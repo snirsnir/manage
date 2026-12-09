@@ -61,6 +61,18 @@
     .act-dot   { width: 10px; height: 10px; border-radius: 50%; margin-bottom: 14px; }
     .act-name  { font-size: .97rem; font-weight: 800; color: var(--text-100); margin-bottom: 4px; line-height: 1.2; }
     .act-topic { font-size: .92rem; font-weight: 600; color: var(--text-300); margin-bottom: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .act-instructor {
+      display: flex; align-items: center; gap: 6px; margin: -4px 0 10px;
+      font-size: .78rem; font-weight: 600; color: var(--text-400); min-width: 0;
+    }
+    .act-instructor-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+    .act-instructor-name.empty { font-style: italic; opacity: .75; }
+    .act-instructor-edit {
+      flex-shrink: 0; background: var(--glass); border: 1px solid var(--glass-border);
+      border-radius: 6px; padding: 2px 7px; font-size: .72rem; line-height: 1.3;
+      color: var(--text-300); cursor: pointer; font-family: inherit;
+    }
+    .act-instructor-edit:hover { color: var(--text-100); border-color: var(--text-400); }
     .act-timer-mini {
       font-family: var(--font-display); font-size: 1.1rem; font-weight: 700;
       color: var(--running); margin-top: 8px; font-variant-numeric: tabular-nums;
@@ -501,12 +513,12 @@
   <div class="confirm-card">
     <div class="confirm-icon">👤</div>
     <div class="confirm-title" id="name-overlay-title">מי המדריך?</div>
-    <div class="confirm-body">הכנס את שמך כדי להתחיל את הפעילות</div>
+    <div class="confirm-body" id="name-overlay-body">הכנס את שמך כדי להתחיל את הפעילות</div>
     <input class="form-input" id="acts-name-input" placeholder="שם המדריך..." maxlength="30"
            style="text-align:center;font-size:1.05rem;margin-bottom:16px;"
            onkeydown="if(event.key==='Enter')saveActsName()">
     <div class="confirm-btns">
-      <button class="btn btn--success" onclick="saveActsName()">המשך ➜</button>
+      <button class="btn btn--success" id="name-overlay-save" onclick="saveActsName()">המשך ➜</button>
     </div>
   </div>
 </div>
@@ -656,6 +668,11 @@ function renderGrid() {
       <div class="act-dot" style="background:${color};box-shadow:0 0 6px ${color}80"></div>
       <div class="act-name">${s.name}</div>
       <div class="act-topic">${s.topic||'ללא נושא'}</div>
+      <div class="act-instructor">
+        <span class="act-instructor-name${s.instructorName ? '' : ' empty'}">👤 ${s.instructorName ? escHtml(s.instructorName) : 'אין מדריך'}</span>
+        <button type="button" class="act-instructor-edit" title="שנה שם מדריך"
+                onclick="event.stopPropagation();editInstructorName('${s.id}')">✏️ שנה</button>
+      </div>
       <span class="badge badge--${st}" style="font-size:.65rem;padding:2px 8px;">${STATUS[st].label}</span>
       ${extra}
     </div>`;
@@ -873,19 +890,32 @@ async function startNow() {
 
 // ── Instructor name modal ──
 let nameCallback = null;
+let nameTargetId = null;   // the station whose instructor name is being set
 
-function openInstructorNameModal(callback) {
+function openInstructorNameModal(callback, id = selectedId, editing = false) {
   nameCallback = callback;
-  const s = stations[selectedId];
+  nameTargetId = id;
+  const s = stations[id];
   document.getElementById('name-overlay-title').textContent = s ? `מי המדריך ב${s.name}?` : 'מי המדריך?';
-  document.getElementById('acts-name-input').value = '';
+  document.getElementById('name-overlay-body').textContent = editing
+    ? 'עדכן את שם המדריך במעבדה'
+    : 'הכנס את שמך כדי להתחיל את הפעילות';
+  document.getElementById('name-overlay-save').textContent = editing ? 'שמור ✓' : 'המשך ➜';
+  document.getElementById('acts-name-input').value = editing && s ? (s.instructorName || '') : '';
   document.getElementById('name-overlay').classList.add('open');
-  setTimeout(() => document.getElementById('acts-name-input').focus(), 120);
+  setTimeout(() => { const inp = document.getElementById('acts-name-input'); inp.focus(); inp.select(); }, 120);
+}
+
+// Rename from the grid, without opening the lab.
+function editInstructorName(id) {
+  if (!stations[id]) return;
+  openInstructorNameModal(null, id, true);
 }
 
 function closeNameOverlay() {
   document.getElementById('name-overlay').classList.remove('open');
   nameCallback = null;
+  nameTargetId = null;
 }
 
 async function saveActsName() {
@@ -897,11 +927,17 @@ async function saveActsName() {
     setTimeout(() => inp.style.borderColor = '', 1200);
     return;
   }
+  const id = nameTargetId;
+  if (!id) return;
   try {
-    await stationRef(selectedId).update({ instructorName: name, lastUpdated: Date.now() });
-    if (stations[selectedId]) stations[selectedId].instructorName = name;
+    await stationRef(id).update({ instructorName: name, lastUpdated: Date.now() });
+    if (stations[id]) stations[id].instructorName = name;
+    if (id === selectedId) {
+      document.getElementById('chat-head-sub').textContent = '👤 ' + name + ' · ' + (stations[id]?.name || '');
+    }
     const cb = nameCallback;
     closeNameOverlay();
+    if (!cb) { renderGrid(); showToast('✓ שם המדריך עודכן', 'success', 2000); }
     if (cb) setTimeout(cb, 180);
   } catch(e) {
     showToast('שגיאה: ' + e.message, 'error');
